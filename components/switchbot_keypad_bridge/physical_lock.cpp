@@ -320,6 +320,8 @@ bool PhysicalLockClient::send_plaintext_sequence(
           response_callback(response);
         }
         responses.push_back(std::move(response));
+        // AES-GCM: every command needs a fresh IV (as pySwitchbot does).
+        if (session.mode == CryptoMode::GCM) increment_gcm_iv(session.gcm_iv);
       }
     }
   }
@@ -435,6 +437,10 @@ bool PhysicalLockClient::provision_and_verify_shared_key(
         return false;
       }
       responses.push_back(std::move(response));
+      // AES-GCM: every command needs a fresh IV (as pySwitchbot does). Without
+      // this the second command of a session reuses the first one's IV and the
+      // lock drops the link (seen on a Lock Ultra Max during shared-key linking).
+      if (session.mode == CryptoMode::GCM) increment_gcm_iv(session.gcm_iv);
     }
     return true;
   };
