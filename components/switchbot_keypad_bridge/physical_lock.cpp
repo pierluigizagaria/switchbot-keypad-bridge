@@ -605,9 +605,10 @@ bool PhysicalLockClient::decrypt_notify_(const Config &config, const Session &se
   }
 
   if (session.mode == CryptoMode::GCM) {
-    std::array<uint8_t, 12> iv = session.gcm_iv;
-    increment_gcm_iv(iv);
-    if (!aes_gcm_decrypt_raw_key(config.key.data(), iv.data(),
+    // pySwitchbot decrypts a command's response with the same IV the command
+    // was encrypted with and only then advances it (send_encrypted_ callers
+    // advance session.gcm_iv after each answered command).
+    if (!aes_gcm_decrypt_raw_key(config.key.data(), session.gcm_iv.data(),
                                  data + WIRE_HEADER_LEN, out.data(), payload_len)) {
       error_out = "Could not decrypt lock response with AES-GCM.";
       return false;
