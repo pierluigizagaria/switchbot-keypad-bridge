@@ -84,6 +84,7 @@ const uint8_t *lock_info_plaintext(PhysicalLockModel model, size_t &len) {
       len = sizeof(PRO);
       return PRO;
     case PhysicalLockModel::LOCK_ULTRA:
+    case PhysicalLockModel::LOCK_ULTRA_MAX:
       len = sizeof(ULTRA);
       return ULTRA;
     case PhysicalLockModel::LOCK_VISION:
@@ -123,6 +124,8 @@ const char *physical_lock_model_str(PhysicalLockModel model) {
       return "lock_pro";
     case PhysicalLockModel::LOCK_ULTRA:
       return "lock_ultra";
+    case PhysicalLockModel::LOCK_ULTRA_MAX:
+      return "lock_ultra_max";
     case PhysicalLockModel::LOCK_VISION:
       return "lock_vision";
     case PhysicalLockModel::LOCK_VISION_PRO:
@@ -139,6 +142,8 @@ PhysicalLockModel physical_lock_model_from_api_type(const std::string &device_ty
   if (device_type == "WoLockLite") return PhysicalLockModel::LOCK_LITE;
   if (device_type == "WoLockPro") return PhysicalLockModel::LOCK_PRO;
   if (device_type == "W1091000") return PhysicalLockModel::LOCK_ULTRA;
+  if (device_type == "W104000000" || device_type == "W110000000")
+    return PhysicalLockModel::LOCK_ULTRA_MAX;
   if (device_type == "W1141000") return PhysicalLockModel::LOCK_VISION;
   if (device_type == "W1141001") return PhysicalLockModel::LOCK_VISION_PRO;
   if (device_type == "W1114000") return PhysicalLockModel::LOCK_PRO_WIFI;
@@ -160,6 +165,9 @@ bool lock_status_byte_plausible(PhysicalLockModel model, uint8_t state) {
     case PhysicalLockModel::LOCK_ULTRA:
     case PhysicalLockModel::LOCK_PRO_WIFI:
       return ((state & 0x78) >> 3) <= 6;
+    case PhysicalLockModel::LOCK_ULTRA_MAX:
+      // The Lock 2 status enum also allows 7 (half-locked on EU firmware).
+      return ((state & 0x78) >> 3) <= 7;
     default:
       return false;
   }
@@ -312,6 +320,8 @@ bool PhysicalLockClient::send_plaintext_sequence(
           response_callback(response);
         }
         responses.push_back(std::move(response));
+        // AES-GCM: every command needs a fresh IV (as pySwitchbot does).
+        if (session.mode == CryptoMode::GCM) increment_gcm_iv(session.gcm_iv);
       }
     }
   }
@@ -427,6 +437,10 @@ bool PhysicalLockClient::provision_and_verify_shared_key(
         return false;
       }
       responses.push_back(std::move(response));
+      // AES-GCM: every command needs a fresh IV (as pySwitchbot does). Without
+      // this the second command of a session reuses the first one's IV and the
+      // lock drops the link (seen on a Lock Ultra Max during shared-key linking).
+      if (session.mode == CryptoMode::GCM) increment_gcm_iv(session.gcm_iv);
     }
     return true;
   };
@@ -591,9 +605,10 @@ bool PhysicalLockClient::decrypt_notify_(const Config &config, const Session &se
   }
 
   if (session.mode == CryptoMode::GCM) {
-    std::array<uint8_t, 12> iv = session.gcm_iv;
-    increment_gcm_iv(iv);
-    if (!aes_gcm_decrypt_raw_key(config.key.data(), iv.data(),
+    // pySwitchbot decrypts a command's response with the same IV the command
+    // was encrypted with and only then advances it (send_encrypted_ callers
+    // advance session.gcm_iv after each answered command).
+    if (!aes_gcm_decrypt_raw_key(config.key.data(), session.gcm_iv.data(),
                                  data + WIRE_HEADER_LEN, out.data(), payload_len)) {
       error_out = "Could not decrypt lock response with AES-GCM.";
       return false;
