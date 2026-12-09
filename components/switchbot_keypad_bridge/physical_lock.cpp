@@ -320,6 +320,8 @@ bool PhysicalLockClient::send_plaintext_sequence(
           response_callback(response);
         }
         responses.push_back(std::move(response));
+        // AES-GCM: every command needs a fresh IV (as pySwitchbot does).
+        if (session.mode == CryptoMode::GCM) increment_gcm_iv(session.gcm_iv);
       }
     }
   }
@@ -435,6 +437,10 @@ bool PhysicalLockClient::provision_and_verify_shared_key(
         return false;
       }
       responses.push_back(std::move(response));
+      // AES-GCM: every command needs a fresh IV (as pySwitchbot does). Without
+      // this the second command of a session reuses the first one's IV and the
+      // lock drops the link (seen on a Lock Ultra Max during shared-key linking).
+      if (session.mode == CryptoMode::GCM) increment_gcm_iv(session.gcm_iv);
     }
     return true;
   };
@@ -599,9 +605,10 @@ bool PhysicalLockClient::decrypt_notify_(const Config &config, const Session &se
   }
 
   if (session.mode == CryptoMode::GCM) {
-    std::array<uint8_t, 12> iv = session.gcm_iv;
-    increment_gcm_iv(iv);
-    if (!aes_gcm_decrypt_raw_key(config.key.data(), iv.data(),
+    // pySwitchbot decrypts a command's response with the same IV the command
+    // was encrypted with and only then advances it (send_encrypted_ callers
+    // advance session.gcm_iv after each answered command).
+    if (!aes_gcm_decrypt_raw_key(config.key.data(), session.gcm_iv.data(),
                                  data + WIRE_HEADER_LEN, out.data(), payload_len)) {
       error_out = "Could not decrypt lock response with AES-GCM.";
       return false;
