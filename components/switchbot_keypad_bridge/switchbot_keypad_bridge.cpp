@@ -276,22 +276,7 @@ void SwitchbotKeypadBridge::loop() {
       this->session_.reset_transport();
     } else if (ev.type == QueuedEvent::DISCONNECT) {
       ESP_LOGI(TAG, "Keypad disconnected, restarting advertising");
-      if (this->keypad_gcm_enabled_) {
-        DecodedCommand action;
-        if (this->gcm_session_.finish(ev.connection, millis(), action) &&
-            this->keypad_paired_ && !this->lock_linked_) {
-          if (action.type == CommandType::LOCK) {
-            this->keypad_state_.rearm();
-            ESP_LOGI(TAG, "GCM Lock");
-            this->publish_lock_();
-          } else if (action.type == CommandType::UNLOCK) {
-            this->keypad_state_.unlock(millis());
-            ESP_LOGI(TAG, "GCM Unlock: method=%s index=%d",
-                     unlock_method_name(action.method), action.credential_index);
-            this->publish_unlock_(action.method, action.credential_index);
-          }
-        }
-      }
+      if (this->keypad_gcm_enabled_) this->gcm_session_.end(ev.connection);
       this->session_.reset_transport();
       NimBLEDevice::startAdvertising();
     } else if (ev.type == QueuedEvent::RX) {
@@ -579,7 +564,20 @@ void SwitchbotKeypadBridge::on_rx_frame_(const std::string &frame, uint16_t conn
     if (!this->keypad_paired_ || this->lock_linked_) return;
     if (this->gcm_session_.process(frame, connection, millis(), this->shared_key_,
                                   this->keypad_state_.lock_state() == KeypadState::LockState::LOCKED)) {
-      const auto &response = this->gcm_session_.response();
+      // Copies: an automation may reset the pairing, and with it the session.
+      const std::string response = this->gcm_session_.response();
+      const DecodedCommand command = this->gcm_session_.command();
+      // As in CTR mode, publish each verified action once, before replying.
+      if (command.type == CommandType::LOCK) {
+        this->keypad_state_.rearm();
+        ESP_LOGI(TAG, "GCM Lock");
+        this->publish_lock_();
+      } else if (command.type == CommandType::UNLOCK) {
+        this->keypad_state_.unlock(millis());
+        ESP_LOGI(TAG, "GCM Unlock: method=%s index=%d",
+                 unlock_method_name(command.method), command.credential_index);
+        this->publish_unlock_(command.method, command.credential_index);
+      }
       if (!this->tx_characteristic_->notify(reinterpret_cast<const uint8_t *>(response.data()),
                                             response.size(), connection)) {
         this->gcm_session_.reset();

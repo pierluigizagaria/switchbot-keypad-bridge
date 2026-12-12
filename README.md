@@ -89,11 +89,9 @@ the shared-key slot. From that moment, keypad events and optional lock relay
 are local.
 
 With `keypad_crypto_mode: gcm`, the bridge verifies the received tag prefix,
-answers the action and state polls, and publishes one event after a valid
-poll and BLE disconnect. This adds latency relative to CTR's immediate
-event. The poll/disconnect requirement is a conservative completion policy;
-tag verification occurs before replying to the command. A disconnect alone
-does not prove successful keypad indication.
+publishes each verified action immediately, as in CTR mode, and answers the
+action and its state polls. Several credentials can follow one another on the
+same BLE connection.
 
 Curious about the details — MAC spoofing, NimBLE, key rotation? See
 [Under the hood](#-under-the-hood).
@@ -410,8 +408,8 @@ as locked and cancels pending automatic rearm. No button entity is required.
   disconnects again using the shared key.
 - **Session ownership** — CTR keeps its existing `LockSession` behavior.
   GCM uses `GcmSession`, bound to one BLE connection with a fresh random
-  96-bit nonce, verified request counters, cached duplicate responses and
-  one completed action per session.
+  96-bit nonce, verified request counters and cached duplicate responses.
+  Following credentials on that connection continue the same counter.
 - **GCM compatibility** — AES-GCM support has been tested on a SwitchBot
   Keypad Touch running firmware 3.1, using an ESP32-C3 in standalone mode.
   Verified operations include fingerprints, PIN, NFC, Lock, repeated
@@ -483,21 +481,27 @@ AES-GCM alone does not establish strong security.
 Each GCM connection gets a fresh random nonce. New commands advance the
 counter. The most recent exact duplicate receives the cached ciphertext;
 stale commands, invalid tags and unsupported messages invalidate the session.
-The implementation allows one action and up to sixteen polls within ten
-seconds, with a limit of three rejected sessions per sixty seconds. These
-RAM-based limits can also deny service to legitimate users.
 
-Action publication waits for a valid state poll and disconnect. These
-completion checks supplement tag verification, but do not prove that the
-keypad accepted the final reply. Some mechanical telemetry fields retain
+The keypad keeps its connection open for a few seconds after an event. For a
+following credential it sends a new opening, ignores the nonce in the reply
+and continues the running counter, so the bridge answers with that counter's
+next unused value. A connection can carry any number of actions, each with up
+to sixteen polls. The session expires ten seconds after the connection starts
+or after its last verified action; polls and openings do not extend it. At
+most three sessions may be rejected per sixty seconds. These RAM-based limits
+can also deny service to legitimate users.
+
+Each verified action is published once, before the reply, on the strength of
+its own 16-bit tag. Publication does not prove that the keypad accepted the
+reply. Some mechanical telemetry fields retain
 representative native values. GCM handles Lock, PIN, NFC and
 fingerprint actions. A device that negotiates GCM during provisioning
 requires further implementation and testing.
 
 GCM and CTR host session tests use simulated cryptographic functions to
 exercise session ownership, slot binding, duplicates, stale requests,
-timeouts and exactly-once completion. They do not execute the ESP-IDF
-AES backend. Python configuration checks require ESPHome.
+timeouts, following credentials and exactly-once publication. They do not
+execute the ESP-IDF AES backend. Python configuration checks require ESPHome.
 
 ```sh
 sh tests/run_gcm_session_tests.sh
