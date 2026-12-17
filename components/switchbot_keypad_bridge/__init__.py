@@ -28,6 +28,7 @@ from esphome.components import button, event, sensor, text_sensor
 from esphome.components.esp32 import (
     add_idf_component,
     add_idf_sdkconfig_option,
+    idf_version,
     include_builtin_idf_component,
 )
 from esphome.const import (
@@ -295,6 +296,12 @@ async def to_code(config):
         repo="https://github.com/h2zero/esp-nimble-cpp.git",
         ref="2.5.0",
     )
+    if idf_version() >= cv.Version(6, 1, 0):
+        # Keep the missing stdint.h workaround local to NimBLE's build.
+        add_idf_component(
+            name="switchbot_nimble_compat",
+            path=Path(__file__).with_name("switchbot_nimble_compat").as_posix(),
+        )
 
     # Switch the BT stack from Bluedroid to NimBLE.
     add_idf_sdkconfig_option("CONFIG_BT_ENABLED", True)
@@ -324,6 +331,9 @@ async def to_code(config):
     add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL", True)
     include_builtin_idf_component("esp_http_client")
     include_builtin_idf_component("esp-tls")
-    include_builtin_idf_component("json")
+    if idf_version() >= cv.Version(6, 0, 0):
+        add_idf_component(name="espressif/cjson", ref="1.7.19")
+    else:
+        include_builtin_idf_component("json")
     include_builtin_idf_component("esp_http_server")
     include_builtin_idf_component("bt")

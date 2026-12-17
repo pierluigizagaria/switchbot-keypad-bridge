@@ -1,7 +1,10 @@
 #include "aes_ctr.h"
 
 #include <aes/esp_aes_gcm.h>
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR < 6
 #include <mbedtls/gcm.h>
+#endif
 
 #include "esphome/core/log.h"
 
@@ -10,6 +13,18 @@ namespace switchbot_keypad_bridge {
 
 namespace {
 const char *const TAG = "switchbot_keypad_bridge.crypto";
+
+#if ESP_IDF_VERSION_MAJOR >= 6
+// IDF 6 keeps the integer cipher argument for compatibility but no longer
+// exposes the Mbed TLS enum. The AES-only driver ignores this argument.
+constexpr int GCM_CIPHER_AES = 2;  // Former MBEDTLS_CIPHER_ID_AES
+constexpr int GCM_ENCRYPT = ESP_AES_ENCRYPT;
+constexpr int GCM_DECRYPT = ESP_AES_DECRYPT;
+#else
+constexpr auto GCM_CIPHER_AES = MBEDTLS_CIPHER_ID_AES;
+constexpr int GCM_ENCRYPT = MBEDTLS_GCM_ENCRYPT;
+constexpr int GCM_DECRYPT = MBEDTLS_GCM_DECRYPT;
+#endif
 }  // namespace
 
 bool aes_ctr_xcrypt(psa_key_id_t key, const uint8_t iv[16],
@@ -63,9 +78,9 @@ bool aes_gcm_encrypt_raw_key(const uint8_t key[16], const uint8_t iv[12],
                              size_t length, uint8_t tag[16]) {
   esp_gcm_context ctx;
   esp_aes_gcm_init(&ctx);
-  int rc = esp_aes_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 128);
+  int rc = esp_aes_gcm_setkey(&ctx, GCM_CIPHER_AES, key, 128);
   if (rc == 0) {
-    rc = esp_aes_gcm_crypt_and_tag(&ctx, MBEDTLS_GCM_ENCRYPT, length,
+    rc = esp_aes_gcm_crypt_and_tag(&ctx, GCM_ENCRYPT, length,
                                    iv, 12, nullptr, 0,
                                    input, output, 16, tag);
   }
@@ -83,9 +98,9 @@ bool aes_gcm_decrypt_raw_key(const uint8_t key[16], const uint8_t iv[12],
   uint8_t ignored_tag[16];
   esp_gcm_context ctx;
   esp_aes_gcm_init(&ctx);
-  int rc = esp_aes_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 128);
+  int rc = esp_aes_gcm_setkey(&ctx, GCM_CIPHER_AES, key, 128);
   if (rc == 0) {
-    rc = esp_aes_gcm_crypt_and_tag(&ctx, MBEDTLS_GCM_DECRYPT, length,
+    rc = esp_aes_gcm_crypt_and_tag(&ctx, GCM_DECRYPT, length,
                                    iv, 12, nullptr, 0,
                                    input, output, sizeof(ignored_tag), ignored_tag);
   }
