@@ -56,6 +56,7 @@ CONF_KEYPAD_BATTERY_LEVEL = "keypad_battery_level"
 CONF_LOCK_BATTERY_LEVEL = "lock_battery_level"
 CONF_BATTERY_SCAN_INTERVAL = "battery_scan_interval"
 CONF_REARM_AFTER = "rearm_after"
+CONF_GATT_ORDER = "gatt_order"
 CONF_RESET_BUTTON = "reset_button"
 CONF_ON_LOCK = "on_lock"
 CONF_ON_UNLOCK = "on_unlock"
@@ -107,6 +108,7 @@ def _deprecated_pairing_ui(value):
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(SwitchbotKeypadBridge),
+        cv.Optional(CONF_GATT_ORDER, default="tx_first"): cv.one_of("tx_first", "rx_first"),
         cv.Optional(CONF_KEYPAD_ACTION): event.event_schema(icon="mdi:gesture-tap"),
         cv.Optional(CONF_KEYPAD): text_sensor.text_sensor_schema(
             icon="mdi:lock-smart",
@@ -223,6 +225,7 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_rearm_after(config[CONF_REARM_AFTER].total_milliseconds))
+    cg.add(var.set_gatt_rx_first(config[CONF_GATT_ORDER] == "rx_first"))
 
     if keypad_conf := config.get(CONF_KEYPAD_ACTION):
         keypad = await event.new_event(

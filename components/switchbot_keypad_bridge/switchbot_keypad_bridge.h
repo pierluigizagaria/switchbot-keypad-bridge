@@ -77,6 +77,7 @@ class SwitchbotKeypadBridge : public Component {
   }
   void set_battery_scan_interval(uint32_t ms) { this->battery_scan_interval_ms_ = ms; }
   void set_rearm_after(uint32_t ms) { this->keypad_state_.set_rearm_after(ms); }
+  void set_gatt_rx_first(bool value) { this->gatt_rx_first_ = value; }
 
   // Report LOCKED on the next keypad poll, without operating a physical lock
   // or publishing a Lock event. Safe to call from local ESPHome automations.
@@ -198,6 +199,8 @@ class SwitchbotKeypadBridge : public Component {
   // ----- BLE handles ---------------------------------------------------------
 
   NimBLEServer *server_{nullptr};
+  bool gatt_rx_first_{false};
+  void log_gatt_layout_() const;
   NimBLECharacteristic *tx_characteristic_{nullptr};
 
   // ----- Thread-safe event queueing from NimBLE callbacks --------------------

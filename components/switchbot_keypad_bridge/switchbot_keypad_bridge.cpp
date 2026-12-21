@@ -7,6 +7,7 @@
 
 #include <esp_mac.h>
 #include <esp_random.h>
+#include <host/ble_gatt.h>
 #include <psa/crypto.h>
 
 #if __has_include("esphome/core/alloc_helpers.h") // Check if alloc_helpers.h is available
@@ -55,6 +56,13 @@ bool is_shared_slot(uint8_t slot) {
   return slot == SHARED_SLOT_ORIGINAL || slot == SHARED_SLOT_VISION;
 }
 
+class TxCharCallbacks : public NimBLECharacteristicCallbacks {
+ public:
+  void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &info, uint16_t value) override {
+    ESP_LOGD(TAG, "GATT conn=%u TX notify=%u", info.getConnHandle(), value & 1u);
+  }
+};
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -66,10 +74,16 @@ class SwitchbotKeypadBridge::ServerCallbacks : public NimBLEServerCallbacks {
   explicit ServerCallbacks(SwitchbotKeypadBridge *parent) : parent_(parent) {}
 
   void onConnect(NimBLEServer *server, NimBLEConnInfo &info) override {
+    ESP_LOGD(TAG, "GATT conn=%u connected", info.getConnHandle());
     this->parent_->push_connect_();
   }
 
+  void onMTUChange(uint16_t mtu, NimBLEConnInfo &info) override {
+    ESP_LOGD(TAG, "GATT conn=%u MTU=%u", info.getConnHandle(), mtu);
+  }
+
   void onDisconnect(NimBLEServer *server, NimBLEConnInfo &info, int reason) override {
+    ESP_LOGD(TAG, "GATT conn=%u disconnect=0x%X", info.getConnHandle(), reason);
     this->parent_->push_disconnect_();
   }
 
@@ -83,6 +97,7 @@ class SwitchbotKeypadBridge::RxCharCallbacks : public NimBLECharacteristicCallba
 
   void onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo &info) override {
     const std::string value = characteristic->getValue();
+    ESP_LOGD(TAG, "GATT conn=%u RX write=%zu bytes", info.getConnHandle(), value.size());
     if (value.empty())
       return;
     this->parent_->push_rx_(value);
@@ -437,6 +452,8 @@ void SwitchbotKeypadBridge::update_rearm_timer_() {
 
 void SwitchbotKeypadBridge::dump_config() {
   ESP_LOGCONFIG(TAG, "SwitchBot Keypad Bridge:");
+  if (!this->is_failed())
+    this->log_gatt_layout_();
   ESP_LOGCONFIG(TAG, "  BLE address: %s", NimBLEDevice::getAddress().toString().c_str());
   ESP_LOGCONFIG(TAG, "  Setup UI: port 80");
   ESP_LOGCONFIG(TAG, "  Face/palm rearm after: %ums (0 = disabled)",
@@ -520,18 +537,49 @@ bool SwitchbotKeypadBridge::prepare_ble_() {
   this->server_->setCallbacks(new ServerCallbacks(this));
 
   NimBLEService *service = this->server_->createService(SWITCHBOT_SERVICE_UUID);
+  // Issue #47 experiment: vary registration order only. Keep the properties,
+  // service, advertising and pairing sequence identical in both builds.
+  auto create_rx = [service]() {
+    return service->createCharacteristic(SWITCHBOT_RX_CHAR_UUID,
+                                         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  };
+  NimBLECharacteristic *rx = this->gatt_rx_first_ ? create_rx() : nullptr;
   this->tx_characteristic_ =
       service->createCharacteristic(SWITCHBOT_TX_CHAR_UUID, NIMBLE_PROPERTY::NOTIFY);
-  NimBLECharacteristic *rx = service->createCharacteristic(
-      SWITCHBOT_RX_CHAR_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  if (!this->gatt_rx_first_)
+    rx = create_rx();
+  this->tx_characteristic_->setCallbacks(new TxCharCallbacks());
   rx->setCallbacks(new RxCharCallbacks(this));
 
   NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
   advertising->addServiceUUID(service->getUUID());
   advertising->setManufacturerData(
       std::string(reinterpret_cast<const char *>(ADVERTISING_MFG_DATA), sizeof(ADVERTISING_MFG_DATA)));
-  advertising->start();
+  if (!advertising->start()) {
+    ESP_LOGE(TAG, "GATT test: advertising failed");
+    return false;
+  }
   return true;
+}
+
+// Include the layout in the config dump so OTA log clients see it too.
+void SwitchbotKeypadBridge::log_gatt_layout_() const {
+  if (this->server_ == nullptr || this->tx_characteristic_ == nullptr)
+    return;
+  auto *service = this->server_->getServiceByUUID(SWITCHBOT_SERVICE_UUID);
+  if (service == nullptr)
+    return;
+  auto *rx = service->getCharacteristic(SWITCHBOT_RX_CHAR_UUID);
+  if (rx == nullptr)
+    return;
+  uint16_t cccd = 0;
+  const NimBLEUUID cccd_uuid(static_cast<uint16_t>(0x2902));
+  const int rc = ble_gatts_find_dsc(service->getUUID().getBase(),
+                                    this->tx_characteristic_->getUUID().getBase(),
+                                    cccd_uuid.getBase(), &cccd);
+  ESP_LOGI(TAG, "GATT order=%s service=0x%04X RX=0x%04X TX=0x%04X CCCD=0x%04X lookup=%d",
+           this->gatt_rx_first_ ? "rx_first" : "tx_first", service->getHandle(),
+           rx->getHandle(), this->tx_characteristic_->getHandle(), cccd, rc);
 }
 
 // ---------------------------------------------------------------------------
