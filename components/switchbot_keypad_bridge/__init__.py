@@ -219,6 +219,27 @@ async def rearm_to_code(config, action_id, template_arg, args):
     return cg.new_Pvariable(action_id, template_arg, parent)
 
 
+def _configure_nimble():
+    add_idf_sdkconfig_option("CONFIG_BT_ENABLED", True)
+    add_idf_sdkconfig_option("CONFIG_BT_BLUEDROID_ENABLED", False)
+    add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_ENABLED", True)
+    add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_MAX_CONNECTIONS", 3)
+
+    # Some Keypad Touch units send an MTU request before CONNECT and report
+    # unsupported remote features (0x1A). NimBLE discards deferred ATT requests
+    # on that status, even though esp-nimble-cpp accepts the link (#47).
+    # Deferral was backported to several IDF release lines.
+    version = idf_version()
+    if (
+        cv.Version(5, 3, 6) <= version < cv.Version(5, 4, 0)
+        or cv.Version(5, 4, 5) <= version < cv.Version(5, 5, 0)
+        or cv.Version(5, 5, 6) <= version < cv.Version(6, 0, 0)
+        or cv.Version(6, 0, 3) <= version < cv.Version(6, 1, 0)
+        or version >= cv.Version(6, 1, 1)
+    ):
+        add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT", False)
+
+
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
@@ -303,11 +324,7 @@ async def to_code(config):
             path=Path(__file__).with_name("switchbot_nimble_compat").as_posix(),
         )
 
-    # Switch the BT stack from Bluedroid to NimBLE.
-    add_idf_sdkconfig_option("CONFIG_BT_ENABLED", True)
-    add_idf_sdkconfig_option("CONFIG_BT_BLUEDROID_ENABLED", False)
-    add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_ENABLED", True)
-    add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_MAX_CONNECTIONS", 3)
+    _configure_nimble()
 
     # LWIP's default pool of 10 sockets is too tight for this device: the HA
     # API, a log-stream client, mDNS, the wizard's httpd sessions and the
